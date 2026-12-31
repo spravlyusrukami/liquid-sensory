@@ -165,6 +165,60 @@ toggle.onclick=()=>{
  animate(toggle.querySelector('svg'),[{transform:'scale(.88)'},{transform:'scale(1)'}],300)
 }
 const maps={}
+// Cache only detached canvases. No live petal is ever removed for reuse.
+const pool=new Map()
+const poolLimit=16*1024*1024
+let poolBytes=0
+function discard(key){
+ const canvas=pool.get(key)
+ if(!canvas)return
+ poolBytes-=canvas.width*canvas.height*4
+ pool.delete(key)
+ canvas.width=canvas.height=0
+}
+const retirementTimers=new WeakMap()
+function retire(layer){
+ clearTimeout(retirementTimers.get(layer))
+ retirementTimers.delete(layer)
+ if(!layer.parentNode)return
+ layer.remove()
+ for(const canvas of layer.querySelectorAll('canvas[data-paint]')){
+  const key=canvas.dataset.paint
+  canvas.remove()
+  discard(key)
+  if(document.hidden){canvas.width=canvas.height=0;continue}
+  pool.set(key,canvas)
+  poolBytes+=canvas.width*canvas.height*4
+  while(poolBytes>poolLimit){
+   const oldest=Array.from(pool.keys()).find(k=>!k.startsWith('442:460:'))
+   discard(oldest||pool.keys().next().value)
+  }
+ }
+}
+function releasePool(){
+ for(const key of pool.keys())discard(key)
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){
+  releasePool()
+  gesture?.cancel()
+ }
+})
+window.addEventListener('pagehide',releasePool)
+function warmTextures(){
+ const queue=[4,2,3,5,8,1]
+ function next(){
+  if(!queue.length||document.hidden)return
+  const run=async()=>{
+   if(document.hidden)return
+   if(!gesture)await texture(queue.shift())
+   setTimeout(next,220)
+  }
+  if(window.requestIdleCallback)window.requestIdleCallback(run,{timeout:1600})
+  else setTimeout(run,140)
+ }
+ setTimeout(next,1300)
+}
 function texture(n){
  if(!maps[n])maps[n]=new Promise(resolve=>{
  const img=new Image()
@@ -173,16 +227,50 @@ function texture(n){
  const pixels=ctx.getImageData(0,0,c.width,c.height).data
  const gray=new Uint8Array(c.width*c.height)
  for(let i=0;i<gray.length;i++)gray[i]=pixels[4*i]
- resolve({w:c.width,h:c.height,gray})}
+ const w=c.width,h=c.height
+ c.width=c.height=0
+ resolve({w,h,gray,optics:opticMap(w,h,gray)})}
  img.onerror=()=>{delete maps[n];resolve(null)}
  img.src='p'+n+'.webp'
  })
  return maps[n]
 }
-function paint(node,source,color){
- const canvas=el('canvas','')
+// Shared across every petal of a shape. Follow the actual texture contour.
+function opticMap(w,h,gray){
+ const map=new Uint8Array(gray.length*2)
+ const bell=t=>Math.exp(-t*t)
+ for(let y=0;y<h;y++){
+  const row=w*y
+  let l=0,r=w-1
+  while(l<r&&gray[row+l]<12)l++
+  while(r>l&&gray[row+r]<12)r--
+  if(r-l<6)continue
+  const depth=y/h, radius=(r-l)/2
+  const curve=.54+.18*Math.cos(6*depth)
+  const reflection=.38*bell((depth-.29)/.33)
+  const gleam=.32*bell((depth-.22)/.17)
+  const glow=.15*bell((depth-.55)/.18)
+  for(let x=l;x<=r;x++){
+   const j=row+x, u=(x-l)/radius-1, mask=Math.min(1,gray[j]/105)
+   map[j*2]=255*mask*reflection*bell((Math.abs(u)-.79)/.245)
+   map[j*2+1]=255*mask*(gleam*bell((u-curve)/.19)+glow*bell((u+.58)/.24))
+  }
+ }
+ return map
+}
+function paint(node,source,color,left,right){
  if(!source){node.style.background='radial-gradient(ellipse 20% 30% at 50% 29%,#'+color+',transparent)';return}
  const {w,h,gray}=source
+ const key=[w,h,color,left,right].join(':')
+ const cached=pool.get(key)
+ if(cached){
+  pool.delete(key)
+  poolBytes-=w*h*4
+  node.append(cached)
+  return
+ }
+ const canvas=el('canvas','')
+ canvas.dataset.paint=key
  canvas.setAttribute('aria-hidden','true');canvas.style.setProperty('--base',46000/h+'%');canvas.width=w;canvas.height=h;canvas.style.width=w/9.2+'%'
  const ctx=canvas.getContext('2d'),im=ctx.createImageData(w,h),lut=new Uint32Array(256)
  const rgb=color.match(/../g).map(a=>parseInt(a,16)/255)
@@ -192,7 +280,22 @@ function paint(node,source,color){
  lut[i]=(255<<24)|(b<<16)|(g<<8)|r
  }
  const out=new Uint32Array(im.data.buffer)
- for(let i=0;i<gray.length;i++)out[i]=lut[gray[i]]
+ const neighbors=[left,right].map(hex=>hex.match(/../g).map(c=>parseInt(c,16)))
+ const field=source.optics
+ for(let y=0,j=0;y<h;y++){
+  for(let x=0;x<w;x++,j++){
+   if(!gray[j])continue
+   const base=lut[gray[j]]
+   const a=field[j*2]/255, b=field[j*2+1]/255
+   out[j]=base
+   if(!a&&!b)continue
+   const near=neighbors[x<w/2?0:1]
+   for(let c=0;c<3;c++){
+    const offset=4*j+c, value=im.data[offset]
+    im.data[offset]=value+(255-value)*(a*near[c]/255+b)
+   }
+  }
+ }
  ctx.putImageData(im,0,0);node.append(canvas)
 }
 function tint(hex,deg){
@@ -236,7 +339,7 @@ function hint(){
  info.append(sensoryHints[[groups[group],sub,leaf].join('-')][lang])
  }else{
  info.innerHTML=tap
- info.append(sub>=0?tr('Коснитесь вкуса, чтобы узнать его аромат','Tap a flavor to discover its aroma'):group>=0?tr('Коснитесь лепестка, чтобы раскрыть вкусы','Tap a petal to reveal flavors'):tr('Коснитесь лепестка, чтобы раскрыть группу','Tap a petal to explore a family'))
+ info.append(sub>=0?tr('Коснитесь ноты, чтобы прочитать описание','Tap a note to read its description'):group>=0?tr('Коснитесь лепестка, чтобы раскрыть вкусы','Tap a petal to reveal flavors'):tr('Коснитесь лепестка или проведите по кругу','Tap a petal or slide around the wheel'))
  }
  animate(info,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],460)
 }
@@ -289,6 +392,39 @@ function gleam(petal,delay=0){
  ],{duration:880,delay,easing:'cubic-bezier(.27,.42,.29,1)',fill:'both'})
  sweep.onfinish=()=>shine.remove()
 }
+// Keep elastic motion separate from navigation, idle movement and label placement.
+const responses=new WeakMap()
+function respond(layer,index,sliding=false){
+ if(reduced.matches||!layer)return
+ const parts=layer.querySelectorAll('.tissue'), n=parts.length
+ parts.forEach((part,i)=>{
+  if(!part.animate)return
+  const d=(i-index+n)%n, steps=Math.min(d,n-d)
+  if(steps>(sliding?1:3))return
+  const old=responses.get(part)
+  if(old&&steps&&old.direct&&old.anim.playState==='running')return
+  const from=old?getComputedStyle(part).transform:'none'
+  old?.anim.cancel()
+  const strength=(sliding?.58:1)*(n===1?.62:1)*Math.pow(.58,steps)
+  const tilt=steps?(d>n/2?-1:1)*2.1*strength:0
+  const bend=f=>'rotate('+tilt*f+'deg) scale('+(1+.037*f*strength)+','+(1-.063*f*strength)+')'
+  const anim=part.animate([
+   {transform:from,easing:'cubic-bezier(.15,.55,.3,1)'},
+   {transform:bend(1),offset:.18,easing:'cubic-bezier(.25,.05,.22,1)'},
+   {transform:bend(-.39),offset:.53,easing:'ease-in-out'},
+   {transform:bend(.075),offset:.8,easing:'ease-out'},
+   {transform:'none'}
+  ],{duration:sliding?430:640,delay:old?0:steps*(sliding?34:58),fill:'backwards'})
+  responses.set(part,{anim,direct:!steps})
+  anim.onfinish=()=>{if(responses.get(part)?.anim===anim)responses.delete(part)}
+ })
+}
+reduced.addEventListener?.('change',()=>{
+ if(reduced.matches)wheel.querySelectorAll('.tissue').forEach(part=>{
+  responses.get(part)?.anim.cancel()
+  responses.delete(part)
+ })
+})
 function explore(i,angle,point){
  if(current){
   const petals=current.querySelectorAll('.petal')
@@ -303,21 +439,33 @@ function explore(i,angle,point){
  current.querySelectorAll('.petal').forEach((p,k)=>{p.classList.toggle('reading',k===i&&state().items.length>1)})
  }
 }
-function wrap(s,n){
- if(n>=8||s.length<11)return s
- return s.replace(' / ','\n').replace(' и ','\nи ').replace(' and ','\nand ').replace(/^(\S+) (?!и |and )/,'$1\n')
-}
 const measure=document.createElement('canvas').getContext('2d')
+measure.font='500 100px '+getComputedStyle(wheel).fontFamily
+const widthOf=line=>measure.measureText(line).width/100
+function wrap(s,room,preferred){
+ if(s.includes('\n')||widthOf(s)*preferred<=room)return s
+ const words=s.split(' ')
+ let best=s,width=widthOf(s)
+ for(let i=1;i<words.length;i++){
+  if(/^(и|and|&|или|в|с)$/i.test(words[i-1]))continue
+  const lines=[words.slice(0,i).join(' '),words.slice(i).join(' ')]
+  const span=Math.max(...lines.map(widthOf))
+  if(span<width){best=lines.join('\n');width=span}
+ }
+ return best
+}
 function typeset(button,i,items){
  const n=items.length,rad=i*2*Math.PI/n
- const label=wrap(items[i][lang],n)
- const r=n===1?24:n>=8?30.7:n===5?28.2:27
+ const r=n===1?24:n>=8?31:n===5?29:n===3?31.7:27
  const x=50+Math.sin(rad)*r,y=50-Math.cos(rad)*r
+ const raw=items[i][lang]
+ const room=Math.min(n>=8?21:n===5?34:n===3?32:41,2*Math.min(x-2,98-x))
+ const preferred=n===1?5:n>=8?3.93:n===5?4.26:4.62
+ const label=wrap(raw,room,preferred)
  button.textContent=label
- measure.font='500 100px '+getComputedStyle(wheel).fontFamily
- const em=Math.max(...label.split('\n').map(line=>measure.measureText(line).width))/100
- const room=Math.min(n>=8?20.5:n===5?34:42,2*Math.min(x-2,98-x))
- const size=Math.min(n===1?5:n>=8?3.61:n===5?4.12:4.55,room/(em+.09))
+ button.setAttribute('aria-label',raw.replace(/\s+/g,' '))
+ const em=Math.max(...label.split('\n').map(widthOf))
+ const size=Math.min(preferred,room/(em+.09))
  button.style.cssText='left:'+x+'%;top:'+y+'%;--size:clamp(11px,'+size+'cqw,20px)'
 }
 function translateWheel(){
@@ -340,9 +488,9 @@ function gather(layer,origin,x,y){
   const computed=getComputedStyle(p),from=computed.transform
   const motion=animate(p,[
    {transform:from==='none'?'rotate('+angle+'deg)':from,opacity:computed.opacity},
-   {transform:'translate('+x*.42+'%,'+y*.42+'%) rotate('+(angle+delta*.18)+'deg) scale(.51,.68)',opacity:.69,offset:.49},
+   {transform:'translate('+x*.42+'%,'+y*.42+'%) rotate('+(angle+delta*.18)+'deg) scale(.56,.73)',opacity:.73,offset:.52},
    {transform:'translate('+x+'%,'+y+'%) rotate('+turn+'deg) scale(.04,.09)',opacity:0}
-  ],515,(180-Math.abs(delta))*.39)
+  ],535,(180-Math.abs(delta))*.39)
   if(motion)motion.effect.updateTiming({easing:'cubic-bezier(.36,.06,.21,1)',fill:'forwards'})
  })
 }
@@ -355,7 +503,7 @@ async function render(origin=0,reverse=false,point=null){
  // Retain at most the foreground and a single receding layer.
  for(const old of wheel.querySelectorAll('.layer[aria-hidden]')){
   old.getAnimations?.({subtree:true}).forEach(a=>a.cancel())
-  old.remove()
+  retire(old)
  }
  if(n===1)layer.classList.add('single')
  layer.dataset.view=group+':'+sub
@@ -370,8 +518,10 @@ async function render(origin=0,reverse=false,point=null){
  p.style.setProperty('--angle',angle+'deg')
  p.style.setProperty('--beam',Math.min(31,96/shape)+'%')
  if(i===leaf&&n>1)p.classList.add('reading')
- paint(p,src,colors[i%n])
- p.style.setProperty('--phase',(-8.6*i/shape)+'s')
+ const tissue=el('div','tissue')
+ p.append(tissue)
+ paint(tissue,src,colors[i],colors[(i+n-1)%n],colors[(i+1)%n])
+ p.style.setProperty('--phase',(-8.6*i/shape*.48)+'s')
  layer.append(p)
  if(n===1)gleam(p,520)
  const delta=((origin-angle+540)%360)-180
@@ -380,7 +530,7 @@ async function render(origin=0,reverse=false,point=null){
  const start=angle+(reverse?5:delta*.64-7)
  const motion=animate(p,[
   {transform:seed+'rotate('+start+'deg) scale(.075,.12)',opacity:0},
-  {transform:'translate(0%,0%) rotate('+(angle-1.6)+'deg) scale(.91,.96)',opacity:.95,offset:.71},
+  {transform:'translate(0%,0%) rotate('+(angle+.56)+'deg) scale(1.009,1.022)',opacity:1,offset:.55},
   {transform:'translate(0%,0%) rotate('+angle+'deg) scale(1)',opacity:1}
  ],reverse?810:940,prev?(reverse?178:74)+Math.abs(delta)*(reverse?.98:.79):i*32)
  if(motion)motion.effect.updateTiming({easing:'cubic-bezier(.24,.62,.22,1)'})
@@ -392,6 +542,7 @@ async function render(origin=0,reverse=false,point=null){
   touchCue(sub>=0?'flavor':'tap')
   const bounds=e.currentTarget.getBoundingClientRect()
   ripples(bounds.left+bounds.width/2,bounds.top+bounds.height/2,colors[i],wheel.getBoundingClientRect())
+  respond(layer,i)
   explore(i,angle)
  })
  b.className='tag'
@@ -406,9 +557,29 @@ async function render(origin=0,reverse=false,point=null){
  if(reverse)gather(prev,origin,anchorX,anchorY)
  const end='translate('+(anchorX*.55)+'%,'+(anchorY*.55)+'%) scale(.45) rotate(3deg)'
  const anim=reverse?animate(prev,[{opacity:1},{opacity:.95,offset:.43},{opacity:0}],610):animate(prev,[{opacity:1,transform:'none'},{opacity:0,transform:end}],460)
- if(anim)anim.onfinish=()=>prev.remove();else prev.remove()
+ if(anim){
+  anim.onfinish=()=>retire(prev)
+  retirementTimers.set(prev,setTimeout(()=>retire(prev),reverse?780:640))
+ }else retire(prev)
  }
  current=layer;wheel.insertBefore(layer,core)
+ const spot=el('div','contact')
+ layer.append(spot)
+ let fading
+ function illuminate(pt){
+  if(!pt){
+   if(!spot.classList.contains('on'))return
+   spot.classList.remove('on')
+   // A quick tap can end before the first painted frame.
+   if(!reduced.matches&&spot.animate)fading=spot.animate(
+    [{opacity:.6},{opacity:0}],{duration:480,easing:'ease-out'})
+   return
+  }
+  if(fading){fading.cancel();fading=null}
+  spot.style.transform='translate3d('+pt.x*100/36+'%,'+pt.y*100/36+'%,0)'
+  spot.style.color='#'+colors[pt.i]
+  spot.classList.add('on')
+ }
  const petals=layer.querySelectorAll('.petal'),tags=layer.querySelectorAll('.tag')
  function hit(e,box=wheel.getBoundingClientRect()){
  if(id!==ticket)return
@@ -444,15 +615,35 @@ async function render(origin=0,reverse=false,point=null){
   const touch=e.pointerType==='touch'||e.pointerType==='pen'
   const cue=sub>=0?'flavor':'tap'
   let gaveCue=touch&&typeof navigator.vibrate==='function'&&touchCue(cue)
-  let active=-1
-  function show(k){
+  let active=-1,previewing=false
+  const readout=$('readout')
+  function preview(){
+   if(active<0||id!==ticket)return
+   previewing=true
+   readout.textContent=items[active][lang].replace(/\s+/g,' ')
+   $('intro').classList.add('tracking')
+  }
+  const hold=setTimeout(preview,185)
+  function show(k,sliding=false){
    if(active===k)return
    if(active>=0){petals[active].classList.remove('lift');tags[active].classList.remove('lit')}
    active=k
-   if(k>=0){petals[k].classList.add('lift');tags[k].classList.add('lit')}
+   if(k<0)$('intro').classList.remove('tracking')
+   else if(sliding||previewing)preview()
+   if(k>=0){respond(layer,k,sliding);petals[k].classList.add('lift');tags[k].classList.add('lit')}
   }
   function position(ev){
-   return Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<9?start:hit(ev,box)
+   const distance=Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)
+   if(distance<8)return start
+   const pt=hit(ev,box)
+   if(!pt)return null
+   if(Math.hypot(pt.x,pt.y)<10)return null
+   if(active>=0&&pt.i!==active){
+    const theta=Math.atan2(pt.x,-pt.y)*180/Math.PI
+    const diff=Math.abs((theta-active*360/n+540)%360-180)
+    if(diff<180/n+Math.min(4,22/n))pt.i=active
+   }
+   return pt
   }
   function move(ev){
    if(ev.pointerId!==pointer)return
@@ -461,9 +652,13 @@ async function render(origin=0,reverse=false,point=null){
     if(touch&&touchCue('slide'))gaveCue=true
     ripples(ev.clientX,ev.clientY,colors[pt.i],box,true)
    }
-   show(pt?pt.i:-1)
+   illuminate(pt)
+   show(pt?pt.i:-1,true)
   }
   function cancel(){
+   clearTimeout(hold)
+   $('intro').classList.remove('tracking')
+   illuminate(null)
    show(-1);gesture=null
    window.removeEventListener('pointermove',move)
    window.removeEventListener('pointerup',finish)
@@ -481,7 +676,9 @@ async function render(origin=0,reverse=false,point=null){
    }
   }
   gesture={cancel}
+  try{e.target.setPointerCapture(pointer)}catch{}
   ripples(e.clientX,e.clientY,colors[start.i],box)
+  illuminate(start)
   show(start.i)
   window.addEventListener('pointermove',move,{passive:true})
   window.addEventListener('pointerup',finish)
@@ -491,10 +688,10 @@ async function render(origin=0,reverse=false,point=null){
  wheel.onclick=e=>{
   if(id!==ticket||performance.now()-lastRelease<480)return
   const pt=hit(e)
-  if(pt){touchCue(sub>=0?'flavor':'tap');ripples(e.clientX,e.clientY,colors[pt.i],wheel.getBoundingClientRect());explore(pt.i,360*pt.i/n,pt)}
+  if(pt){respond(layer,pt.i);touchCue(sub>=0?'flavor':'tap');ripples(e.clientX,e.clientY,colors[pt.i],wheel.getBoundingClientRect());explore(pt.i,360*pt.i/n,pt)}
  }
  heading()
- if(!prev)setTimeout(()=>[1,2,3,4,5,8].forEach((k,i)=>setTimeout(()=>texture(k),140*i)),1200)
+ if(!prev)warmTextures()
 }
 // The central return and breadcrumb buttons are outside the petal gesture flow.
 document.querySelector('main').addEventListener('click',e=>{

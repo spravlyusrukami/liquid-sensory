@@ -33,13 +33,18 @@ header{position:relative;z-index:5}
 #path{height:44px;display:flex;justify-content:center;align-items:center;gap:9px;color:#a8a8a8;font-size:14px}
 #path small{font-size:11px;font-weight:500;letter-spacing:2.9px;text-transform:uppercase}
 h1{font-size:clamp(29px,8.7vw,43px);font-weight:400;letter-spacing:-.045em;line-height:1.09;margin:0;text-wrap:balance}
+.caption{position:relative;display:grid;align-items:center}
+#title,#readout{transition:opacity .15s ease}
+#readout{position:absolute;width:100%;opacity:0;pointer-events:none;letter-spacing:-.03em;font-size:clamp(18px,5.6vw,26px);font-weight:500;line-height:1.08;text-wrap:balance}
+.tracking #title{opacity:0}
+.tracking #readout{opacity:1}
 #wheel{width:95%;max-width:57vh;max-width:57svh;align-self:center;position:relative;aspect-ratio:1;isolation:isolate;user-select:none;-webkit-user-select:none;touch-action:pinch-zoom;cursor:pointer;container-type:inline-size}
-.layer,.petal,.light{position:absolute;inset:0;pointer-events:none}
+.layer,.petal,.light,.tissue{position:absolute;inset:0;pointer-events:none}
 .light{filter:blur(20px);opacity:.22;transform:scale(1.055);border-radius:50%;mask-image:radial-gradient(black 46%,transparent 71%);-webkit-mask-image:radial-gradient(black 46%,transparent 71%)}
 .petal{mix-blend-mode:screen;transform:rotate(var(--angle));transition:scale .55s cubic-bezier(.2,.7,.25,1),filter .5s}
 canvas{display:block;position:absolute;top:0;left:50%;transform:translateX(-50%)}
-.tag{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;font-weight:500;font-size:var(--size);letter-spacing:-.012em;line-height:1.12;text-shadow:0 1px 4px #000b,0 1px 10px #0009;white-space:pre;z-index:2}
-.tag:before{content:"";position:absolute;inset:-25% -22%;background:radial-gradient(ellipse,#08020383,transparent 71%);z-index:-1}
+.tag{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;font-weight:500;font-size:var(--size);letter-spacing:-.012em;line-height:1.09;text-shadow:0 1px 3px #000d,0 1px 10px #0009;white-space:pre;z-index:2}
+.tag:before{content:"";position:absolute;pointer-events:none;inset:-18% -16%;background:radial-gradient(ellipse,#0009,transparent 71%);z-index:-1}
 #core{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:19%;aspect-ratio:1;display:grid;place-items:center;border-radius:100%;background:radial-gradient(circle,#030303 27%,#000b 48%,transparent 72%);z-index:4}
 #core svg{width:40%;height:40%;filter:drop-shadow(0 0 7px #ffffff44)}
 #core:active svg{transform:scale(.86)}
@@ -52,26 +57,29 @@ footer span{letter-spacing:1.15px;font-weight:500}
 .layer{isolation:isolate}
 .petal canvas{transform-origin:50% var(--base);animation:sway 8.6s ease-in-out var(--phase) infinite}
 @keyframes sway{
- 0%,100%{transform:translateX(-50%) rotate(-.32deg) scale(.997,.99);opacity:.924}
- 50%{transform:translateX(-50%) rotate(.32deg) scale(1.008,1.012);opacity:1}
+ 0%,100%{transform:translateX(-50%) rotate(-.32deg) scale(.996,.986);opacity:.924}
+ 50%{transform:translateX(-50%) rotate(.32deg) scale(1.008,1.016);opacity:1}
 }
 .light{animation:luminous 8.6s ease-in-out infinite}
 @keyframes luminous{0%,100%{opacity:.17}50%{opacity:.275}}
 #wheel .tag{touch-action:pinch-zoom}
-.glint{position:absolute;inset:0;pointer-events:none;mix-blend-mode:soft-light;background:radial-gradient(ellipse var(--beam) 18% at 50% 24%,white 4%,#ffffff9c 42%,transparent 100%)}
+.glint{position:absolute;inset:0;pointer-events:none;mix-blend-mode:soft-light;background:radial-gradient(ellipse var(--beam) 19% at 52% 24%,white 4%,#ffffff9c 42%,transparent 100%)}
 .single .tag:before{background:radial-gradient(ellipse,#0008,transparent 71%)}
 .single .light{scale:.91 1}
 .single .petal.lift{scale:1.014}
 .petal.reading{scale:1.027;filter:brightness(1.09)}
 .petal.lift{scale:1.036;filter:brightness(1.14) saturate(1.06);transition-duration:.19s}
 .petal:after{content:"";position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse var(--beam,11%) 24% at 50% 24%,#fff5,transparent 95%);transition:opacity .45s;mix-blend-mode:screen}
-.petal.lift:after{opacity:.83;transition-duration:.15s}
+.contact{position:absolute;inset:32%;border-radius:50%;pointer-events:none;mix-blend-mode:screen;opacity:0;transition:opacity .48s ease-out,color .19s;background:radial-gradient(circle,#fff9 0%,#fff4 8%,transparent 34%),radial-gradient(circle,currentColor,transparent 69%)}
+.contact.on{opacity:.65;transition-duration:.09s,.18s}
+.petal.lift:after{opacity:.52;transition-duration:.15s}
 #core svg{transition:transform .25s}
-.tag.lit,.tag:active{color:#fff;text-shadow:0 0 12px #fff,0 1px 5px #000}
-@media(prefers-reduced-motion:reduce){.light,.petal canvas{animation:none}}
+.tag.lit,.tag:active{color:#fff;text-shadow:0 0 10px #fffa,0 1px 4px #000,0 1px 9px #000}
+@media(prefers-reduced-motion:reduce){.light,.petal canvas{animation:none}.petal,.petal:after{transition:none!important}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 canvas.ripple-field{position:fixed;inset:0;width:100%;height:100%;transform:none;pointer-events:none;z-index:10;mix-blend-mode:screen}
 @media(prefers-reduced-motion:reduce){canvas.ripple-field{display:none}}
+@media(max-height:620px){main{padding-top:max(6px,env(safe-area-inset-top));padding-bottom:max(7px,env(safe-area-inset-bottom))}#wheel{max-width:min(95%,51svh)}#intro{padding-bottom:4px}#path{height:34px}#info{height:78px;line-height:1.25}#info strong{font-size:18px}}
 </style></head>
 <body><main>
 <header><button id="brand"><span id="logo" aria-hidden="true"></span>Liquid Sensory</button><div class="tools">
@@ -81,7 +89,7 @@ canvas.ripple-field{position:fixed;inset:0;width:100%;height:100%;transform:none
 <path fill-rule="evenodd" d="M12 2.5h6a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3h-6a3 3 0 0 1-3-3v-13a3 3 0 0 1 3-3Zm0 1.7a1.3 1.3 0 0 0-1.3 1.3v13a1.3 1.3 0 0 0 1.3 1.3h6a1.3 1.3 0 0 0 1.3-1.3v-13A1.3 1.3 0 0 0 18 4.2Z"/><circle cx="15" cy="17.5" r="1"/>
 <path class="off" d="M5 2l1.2-1.2L26 21l-1.2 1.2Z"/></svg></button>
 <button id="lang">EN</button></div></header>
-<div id="intro"><div id="path"></div><h1 id="title" aria-live="polite">Круг вкусов</h1></div>
+<div id="intro"><div id="path"></div><div class="caption"><h1 id="title" aria-live="polite">Круг вкусов</h1><div aria-hidden="true" id="readout"></div></div></div>
 <div id="wheel" role="group"><button id="core"></button></div>
 <div id="info" aria-live="polite"><noscript>Откройте сайт в браузере с включенным JavaScript.</noscript></div>
 <footer><span id="feedback" role="status"></span><div>Design by <span>VINTSKOVSKY</span></div></footer>

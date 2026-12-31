@@ -1,5 +1,5 @@
 'use strict';
-const BUILD='v1.0.0';
+const BUILD='v1.5.0';
 const SCOPE=self.registration.scope;
 const PREFIX='liquid-sensory:'+SCOPE+':';
 const CACHE=PREFIX+BUILD;
